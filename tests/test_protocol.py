@@ -27,6 +27,7 @@ from proflame import (
     derive_key,
     encode_timings,
     frame_blocks,
+    protocol,
 )
 
 FIXTURES = Path(__file__).parent
@@ -127,7 +128,7 @@ def test_transmit_timings_adjust_merged_runs() -> None:
     # First byte 0x00: the sync space merges with the first zero's space;
     # the last zero's mark merges with the start-of-frame flag's mark.
     assert timings[:18] == [1314, -921] + [420, -474] * 7 + [867, -474]
-    assert set(timings) == {420, 867, 1314, -474, -921}
+    assert set(timings) == {420, 867, 1314, -474, -921, -514}
     assert timings.count(1314) == FRAME_BLOCKS
     assert all((a > 0) != (b > 0) for a, b in zip(timings, timings[1:], strict=False))
 
@@ -135,6 +136,37 @@ def test_transmit_timings_adjust_merged_runs() -> None:
     assert SYMBOL_US == 450
     assert timings[-1] > 0
     assert sum(round(abs(t) / SYMBOL_US) for t in timings) == FRAME_BLOCKS * BLOCK_SYMBOLS - 1
+
+
+@pytest.mark.parametrize("power", [False, True], ids=["off", "on"])
+def test_inter_byte_delay_only_extends_six_boundary_spaces(
+    power: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = State(power=power, flame=6, fan=3)
+    assert protocol.TX_INTER_BYTE_EXTRA_US == 40
+    extended = encode_timings(REMOTE, state)
+    monkeypatch.setattr(protocol, "TX_INTER_BYTE_EXTRA_US", 0)
+    baseline = encode_timings(REMOTE, state)
+
+    # Locate boundaries independently from the encoder: a byte's trailing
+    # space immediately precedes the next three-symbol sync mark.
+    boundaries = [i - 1 for i, value in enumerate(baseline) if i > 0 and value == 1314]
+    assert len(boundaries) == 6
+    assert len(extended) == len(baseline)
+    changed = [i for i, (a, b) in enumerate(zip(baseline, extended, strict=True)) if a != b]
+    assert changed == boundaries
+    for i in boundaries:
+        assert baseline[i] == -474
+        assert extended[i] == -514
+    assert sum(map(abs, extended)) - sum(map(abs, baseline)) == 240
+    assert extended[-1] == baseline[-1] > 0
+    assert _to_symbols(extended) == _to_symbols(baseline)
+
+    for timings in (baseline, extended):
+        decoded = decode_frame(timings)
+        assert decoded is not None
+        assert decoded.remote == REMOTE
+        assert decoded.state == state
 
 
 @pytest.mark.parametrize("power", [False, True], ids=["off", "on"])

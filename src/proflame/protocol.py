@@ -26,6 +26,11 @@ TX_SYMBOL_US = 447
 #: Once per merged run, shorten a mark or lengthen a space by this amount.
 TX_EDGE_BIAS_US = 27
 
+#: Experimental extra RF-off time between bytes, in addition to the run bias.
+#: Six extensions per frame; an approximation from SDR measurements, not a
+#: confirmed protocol constant. See docs/PROTOCOL.md.
+TX_INTER_BYTE_EXTRA_US = 40
+
 #: Sync, then 11 Manchester bits: 8 data, a start-of-frame flag, parity, stop.
 BLOCK_SYMBOLS = 26
 
@@ -191,18 +196,20 @@ def encode_timings(remote: Remote, state: State) -> list[int]:
     A run of n symbols lasts n * TX_SYMBOL_US - TX_EDGE_BIAS_US for marks,
     or n * TX_SYMBOL_US + TX_EDGE_BIAS_US for spaces. The bias applies once
     per contiguous run, after adjacent equal symbols have been merged.
+    Each byte except the last also extends its trailing space by
+    TX_INTER_BYTE_EXTRA_US, independently of that bias.
 
     The result ends on a mark. A frame's true final space cannot be
     distinguished on air from the silence that follows it, so it belongs to
     the inter-frame gap rather than to the frame — which also makes this
     directly comparable with anything demodulated off the air.
     """
-    symbols: list[bool] = []
+    timings: list[int] = []
     for index, value in enumerate(frame_blocks(remote, state)):
         # Sync: three marks and a space. Three equal symbols in a row
         # cannot occur in Manchester data, so this is a deliberate code
         # violation that cannot be mistaken for payload.
-        symbols += [True, True, True, False]
+        symbols = [True, True, True, False]
 
         bits = [bool(value & (0x80 >> bit)) for bit in range(8)]
         bits.append(index == 0)  # start-of-frame flag, first block only
@@ -211,13 +218,17 @@ def encode_timings(remote: Remote, state: State) -> list[int]:
         for bit in bits:
             symbols += [True, False] if bit else [False, True]
 
-    timings: list[int] = []
-    for symbol in symbols:
-        signed = TX_SYMBOL_US if symbol else -TX_SYMBOL_US
-        if timings and (timings[-1] > 0) == symbol:
-            timings[-1] += signed
-        else:
-            timings.append(signed)
+        for symbol in symbols:
+            signed = TX_SYMBOL_US if symbol else -TX_SYMBOL_US
+            if timings and (timings[-1] > 0) == symbol:
+                timings[-1] += signed
+            else:
+                timings.append(signed)
+        if index < FRAME_BLOCKS - 1:
+            # Retain the byte boundary through merging: the stop bit ends
+            # in a space, and the next byte's sync starts with a mark.
+            timings[-1] -= TX_INTER_BYTE_EXTRA_US
+
     while timings and timings[-1] < 0:
         timings.pop()
     # Subtracting from signed durations shortens marks and lengthens spaces.

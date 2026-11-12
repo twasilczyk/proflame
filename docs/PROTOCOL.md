@@ -57,13 +57,36 @@ than fitting each run length separately.
 
 The bias is applied once per contiguous run, after merging equal Manchester
 symbols. Signed raw timings are positive for marks and negative for spaces,
-so the returned space durations are −474 and −921 µs. The Manchester symbols,
+so ordinary returned space durations are −474 and −921 µs. The Manchester symbols,
 blocks, payload bytes, parity, and checksums are unchanged. The API still
 omits the final space, which belongs to the following silence. Carrier
 frequency, repetition count, and inter-frame gap are unchanged.
 
 The corrected output still needs an RF recapture and a fireplace reliability
 test. The observed timing mismatch is not a proven cause of unreliable operation.
+
+### Experimental inter-byte spacing
+
+With the pulse correction above and CC1101 `symbol_rate=50000`, subsequent
+SDR captures show accurate, consistent ordinary pulses. CC1101's inter-byte
+spaces measure approximately 474 µs; the original remote's six boundary
+spaces average approximately 530, 497, 500, 519, 507, and 517 µs, respectively.
+The CC1101 seven-byte frame finishes approximately 288 µs earlier.
+
+`TX_INTER_BYTE_EXTRA_US = 40` experimentally extends the existing trailing
+RF-off space of each byte except the last. Runs are merged while each byte's
+boundary is still known, then that boundary's space receives one extension,
+independently of the mark/space bias. The six boundary spaces become 514 µs
+(−514 in signed timings), adding exactly 240 µs per frame. This leaves about
+48 µs of the measured frame-duration difference; 40 µs is an approximation,
+not a confirmed protocol constant.
+
+Setting this constant to zero restores the pulse-corrected waveform without
+the extensions. Ordinary pulses, encoded symbols and bytes, parity/checksums,
+final-space omission, repeat count, and the gap between repeated frames are
+unchanged. This library change does not alter ESPHome radio settings or receive
+decoding. RF recapture and an actual fireplace test are still needed to assess
+the extension's effect on the transmitted signal and reliability.
 
 ## Block format
 
