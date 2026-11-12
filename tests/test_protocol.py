@@ -18,6 +18,7 @@ import pytest
 
 from proflame import (
     BLOCK_SYMBOLS,
+    FRAME_BLOCKS,
     SYMBOL_US,
     Remote,
     State,
@@ -120,6 +121,38 @@ def test_every_captured_state_round_trips() -> None:
         assert decoded.remote == REMOTE
 
 
+def test_transmit_timings_adjust_merged_runs() -> None:
+    timings = encode_timings(REMOTE, State(power=True, flame=4, light=2))
+
+    # First byte 0x00: the sync space merges with the first zero's space;
+    # the last zero's mark merges with the start-of-frame flag's mark.
+    assert timings[:18] == [1314, -921] + [420, -474] * 7 + [867, -474]
+    assert set(timings) == {420, 867, 1314, -474, -921}
+    assert timings.count(1314) == FRAME_BLOCKS
+    assert all((a > 0) != (b > 0) for a, b in zip(timings, timings[1:], strict=False))
+
+    # Keep the decoder nominal unchanged, and omit only the final space.
+    assert SYMBOL_US == 450
+    assert timings[-1] > 0
+    assert sum(round(abs(t) / SYMBOL_US) for t in timings) == FRAME_BLOCKS * BLOCK_SYMBOLS - 1
+
+
+@pytest.mark.parametrize("power", [False, True], ids=["off", "on"])
+def test_captured_power_frames_round_trip_with_transmit_timings(power: bool) -> None:
+    expected_state = State(power=power, flame=6, fan=3)
+    captured = [
+        d
+        for d in (decode_frame(b) for b in _timing_bursts("power_on_off"))
+        if d is not None and d.state.power == power
+    ]
+    assert captured
+    for original in captured:
+        assert original.remote == REMOTE
+        assert original.state == expected_state
+        corrected = encode_timings(original.remote, original.state)
+        assert decode_frame(corrected) == original
+
+
 def test_levels_out_of_range_are_rejected() -> None:
     with pytest.raises(ValueError):
         State(flame=7)
@@ -138,7 +171,7 @@ def test_levels_out_of_range_are_rejected() -> None:
 def _to_symbols(timings: list[int]) -> list[bool]:
     symbols: list[bool] = []
     for value in timings:
-        symbols += [value > 0] * (abs(value) // SYMBOL_US)
+        symbols += [value > 0] * round(abs(value) / SYMBOL_US)
     return symbols
 
 
@@ -183,7 +216,9 @@ def test_rejects_frames_broken_in_exactly_one_way(
 ) -> None:
     good = encode_timings(REMOTE, State(power=True, flame=4, light=2))
     assert decode_frame(good) is not None
-    assert decode_frame(corrupt(_to_symbols(good))) is None
+    symbols = _to_symbols(good)
+    assert decode_frame(_to_timings(symbols)) == decode_frame(good)
+    assert decode_frame(corrupt(symbols)) is None
 
 
 @pytest.mark.parametrize("tail", [[-4150], [-3000], [-100000], [-450, -3000]])

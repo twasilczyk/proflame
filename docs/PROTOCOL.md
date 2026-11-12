@@ -14,18 +14,56 @@ community packet table from [rtl_433#1905][rtl-433-1905]. Test data lives in `te
 | property | value |
 |----------|-------|
 | carrier | `315.000 MHz`, OOK |
-| symbol | 450 µs |
+| nominal receive symbol | 450 µs |
 | coding | Manchester, `10` = 1, `01` = 0 |
-| frame | 7 blocks × 26 symbols = 81.1 ms |
+| frame | 7 blocks × 26 symbols |
 | repeats | frame repeated while the button is held, ~4.15 ms between frames |
 
 315 MHz is the FCC variant; SIT also ships a 433.92 MHz CE variant, so the band
 is regional rather than fixed.
 
-Measured pulse widths cluster at 400/850/1300 µs for marks and 500/950 µs for
-spaces. Marks read consistently ~100 µs shorter than spaces because the slicing
-threshold sits above the envelope's midpoint; the underlying symbol is 450 µs
-either way, which is why quantizing to 450 µs recovers the structure exactly.
+Earlier demodulated captures cluster at 400/850/1300 µs for marks and
+500/950 µs for spaces. Slicing threshold affects these apparent widths;
+quantizing to the decoder's nominal 450 µs recovers the symbol structure.
+That nominal value does not specify the RF-envelope duration of each run.
+
+### Transmit timing correction
+
+SDR measurements at 50% RF-envelope amplitude crossings show
+CC1101 closely reproducing the requested multiples of 450 µs, while ON and
+OFF captures from two original remotes show shorter marks and longer spaces.
+The remote payloads differ, so the comparison is by equivalent run length,
+not by aligning entire waveforms as if their data were identical.
+
+The encoder uses `mark(n) = n*T - bias` and `space(n) = n*T + bias`, with
+`T = 447 µs` (`TX_SYMBOL_US`) and `bias = 27 µs` (`TX_EDGE_BIAS_US`). An
+equal-weight least-squares fit to the five remote range midpoints below gives
+about 447.13 µs and 27.18 µs, rounded to whole microseconds. These are approximate
+transmit parameters based on measurements, not exact protocol specifications.
+The decoder retains `SYMBOL_US = 450`.
+
+| interval | CC1101 before correction | original remotes | corrected request | residual vs remote midpoint |
+|----------|---------------------------|------------------|-------------------|-----------------------------|
+| 1-symbol mark | ~450 µs | ~420–423 µs | 420 µs | −1.5 µs |
+| 2-symbol mark | ~901 µs | ~867–869 µs | 867 µs | −1 µs |
+| 3-symbol mark / sync | ~1351 µs | ~1311–1314 µs | 1314 µs | +1.5 µs |
+| 1-symbol space | ~450 µs | ~472–476 µs | 474 µs | 0 µs |
+| 2-symbol space | ~901 µs | ~920–925 µs | 921 µs | −1.5 µs |
+
+All five requested durations fall within the reported ranges. In particular,
+the 1314 µs sync is at the upper end of its range: 0–3 µs longer than the
+measured values. The simple shared model leaves these small residuals rather
+than fitting each run length separately.
+
+The bias is applied once per contiguous run, after merging equal Manchester
+symbols. Signed raw timings are positive for marks and negative for spaces,
+so the returned space durations are −474 and −921 µs. The Manchester symbols,
+blocks, payload bytes, parity, and checksums are unchanged. The API still
+omits the final space, which belongs to the following silence. Carrier
+frequency, repetition count, and inter-frame gap are unchanged.
+
+The corrected output still needs an RF recapture and a fireplace reliability
+test. The observed timing mismatch is not a proven cause of unreliable operation.
 
 ## Block format
 
