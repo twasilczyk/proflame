@@ -21,7 +21,7 @@ SYMBOL_US = 450
 #: Transmit half-bit, separate from the decoder's nominal timing. Together
 #: with TX_EDGE_BIAS_US, rounded from a fit to remote RF-envelope measurements
 #: at 50% amplitude crossings; see docs/PROTOCOL.md for ranges and residuals.
-TX_SYMBOL_US = 447
+TX_SYMBOL_US = 448
 
 #: Once per merged run, shorten a mark or lengthen a space by this amount.
 TX_EDGE_BIAS_US = 27
