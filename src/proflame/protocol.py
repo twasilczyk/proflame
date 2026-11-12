@@ -38,7 +38,7 @@ BLOCK_SYMBOLS = 26
 FRAME_BLOCKS = 7
 
 #: Silence between repeats of a frame, as measured from the remote.
-INTER_FRAME_GAP_US = 4150
+INTER_FRAME_GAP_US = 4100
 
 #: Repetitions proven on air. The remote sends five per state change; the
 #: transmission that first ignited the fireplace sent ten.
